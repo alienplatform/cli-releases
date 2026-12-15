@@ -1,9 +1,8 @@
 # The publish workflow for the alien CLI npm packages
-#
-# It publishes the five tarballs the product build's npm-cli workflow packed, from this repository's release v<version>,
+# It publishes the five tarballs alienplatform's npm-cli.yml packed, from this repository's release v<version>,
 # whose assets are that run's npm-cli artifact: the five .tgz files, tarballs.txt, SHA256SUMS and the run's
 # attestation npm-cli.sigstore.json. The person who runs it gives the version and the SHA256SUMS digest from that
-# run's summary; the job refuses assets that do not match it, or that npm-cli.yml on the product build's main did not
+# run's summary; the job refuses assets that do not match it, or that an alienplatform npm-cli.yml on main did not
 # attest (verify.sh, at the root of this repository). Publishing is npm trusted publishing (no token): npm trusts this file in the `npm` environment of this
 # repository, set per package on npmjs.com, and states provenance for each package.
 name: npm publish
@@ -12,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: The version to publish, 0.1.<run number of the product build's npm-cli workflow>
+        description: The version to publish, 0.1.<run number of the npm-cli.yml run that packed it>
         type: string
         required: true
       sums:
