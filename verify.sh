@@ -2,7 +2,8 @@
 # Refuses the npm-cli artifact unless the product build's npm-cli.yml built it: SHA256SUMS covers tarballs.txt and the
 # five tarballs, and the attestation npm-cli.yml made (npm-cli.sigstore.json) names each of them, SHA256SUMS too.
 #   verify.sh <npm-cli dir> [<git ref the run built, e.g. refs/heads/main>]
-# signing in (Sigstore's and GitHub's): it needs no token, though the build repository is private.
+# The check reads only the bundle and the trusted roots gh fetches without signing in (Sigstore's and GitHub's): it
+# needs no token, though the build repository is private.
 set -euo pipefail
 
 fail() {
