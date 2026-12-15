@@ -1,0 +1,82 @@
+# The publish workflow for the alien CLI's npm packages
+#
+# It publishes the five tarballs the product build's npm-cli workflow packed, from this repository's release v<version>,
+# whose assets are that run's npm-cli artifact: the five .tgz files, tarballs.txt and SHA256SUMS. The person who
+# runs it gives the version and the SHA256SUMS digest from that run's summary; the job refuses assets that do not
+# match it. Publishing is npm trusted publishing (no token): npm trusts this file in the `npm` environment of this
+# repository, set per package on npmjs.com, and states provenance for each package.
+name: npm publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to publish, 0.1.<run number of the product build's npm-cli workflow>
+        type: string
+        required: true
+      sums:
+        description: The SHA256SUMS digest that run printed in its summary
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# A publish cancelled midway leaves some packages at the new version; a rerun skips those.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # npm 11.5.1 or newer exchanges the OIDC token; node 26.14.0 brings one.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+          registry-url: https://registry.npmjs.org
+
+      - name: Download and check the tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SUMS: ${{ inputs.sums }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "publish: version $VERSION is not major.minor.patch"; exit 1; }
+          [[ $SUMS =~ ^[0-9a-f]{64}$ ]] || { echo "publish: sums must be the 64-character SHA-256 of SHA256SUMS"; exit 1; }
+          gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/npm-cli"
+          cd "$RUNNER_TEMP/npm-cli"
+          echo "$SUMS  SHA256SUMS" | sha256sum --check --strict
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t tarballs < tarballs.txt
+          [[ ${#tarballs[@]} -eq 5 ]] || { echo "publish: tarballs.txt names ${#tarballs[@]} tarballs, not 5"; exit 1; }
+          for tarball in "${tarballs[@]}"; do
+            grep -q "  $tarball\$" SHA256SUMS || { echo "publish: SHA256SUMS does not cover $tarball"; exit 1; }
+            [[ $tarball == *"-$VERSION.tgz" ]] || { echo "publish: $tarball is not version $VERSION"; exit 1; }
+          done
+
+      # In tarballs.txt's order, @alien/cli last: published before its platform packages, it would install
+      # without a binary. A version already on npm (a rerun) is skipped; an error other than E404 stops the job.
+      - name: Publish
+        run: |
+          cd "$RUNNER_TEMP/npm-cli"
+          while read -r tarball; do
+            id="$(tar -xOzf "$tarball" package/package.json | node -p 'const m = JSON.parse(require("node:fs").readFileSync(0, "utf8")); m.name + "@" + m.version')"
+            if found=$(npm view "$id" version 2>&1); then
+              if [[ -n $found ]]; then
+                echo "publish: $id is already on npm"
+                continue
+              fi
+            elif ! grep -q E404 <<< "$found"; then
+              echo "publish: npm view $id failed: $found"; exit 1
+            fi
+            npm publish "$tarball" --provenance --access public --tag latest
+          done < tarballs.txt
