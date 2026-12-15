@@ -1,9 +1,10 @@
-# The publish workflow for the alien CLI's npm packages
+# The publish workflow for the alien CLI npm packages
 #
 # It publishes the five tarballs the product build's npm-cli workflow packed, from this repository's release v<version>,
-# whose assets are that run's npm-cli artifact: the five .tgz files, tarballs.txt and SHA256SUMS. The person who
-# runs it gives the version and the SHA256SUMS digest from that run's summary; the job refuses assets that do not
-# match it. Publishing is npm trusted publishing (no token): npm trusts this file in the `npm` environment of this
+# whose assets are that run's npm-cli artifact: the five .tgz files, tarballs.txt, SHA256SUMS and the run's
+# attestation npm-cli.sigstore.json. The person who runs it gives the version and the SHA256SUMS digest from that
+# run's summary; the job refuses assets that do not match it, or that npm-cli.yml on the product build's main did not
+# attest (verify.sh, at the root of this repository). Publishing is npm trusted publishing (no token): npm trusts this file in the `npm` environment of this
 # repository, set per package on npmjs.com, and states provenance for each package.
 name: npm publish
 
@@ -38,6 +39,13 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: verify.sh
+          sparse-checkout-cone-mode: false
+          path: repo
+
       # npm 11.5.1 or newer exchanges the OIDC token; node 26.14.0 brings one.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -55,13 +63,13 @@ jobs:
           gh release download "v$VERSION" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/npm-cli"
           cd "$RUNNER_TEMP/npm-cli"
           echo "$SUMS  SHA256SUMS" | sha256sum --check --strict
-          sha256sum --check --strict SHA256SUMS
-          mapfile -t tarballs < tarballs.txt
-          [[ ${#tarballs[@]} -eq 5 ]] || { echo "publish: tarballs.txt names ${#tarballs[@]} tarballs, not 5"; exit 1; }
-          for tarball in "${tarballs[@]}"; do
-            grep -q "  $tarball\$" SHA256SUMS || { echo "publish: SHA256SUMS does not cover $tarball"; exit 1; }
+          while read -r tarball; do
             [[ $tarball == *"-$VERSION.tgz" ]] || { echo "publish: $tarball is not version $VERSION"; exit 1; }
-          done
+          done < tarballs.txt
+
+      # No token: verify.sh checks the attestation from its bundle against the trusted roots gh fetches unsigned.
+      - name: Check the attestation
+        run: repo/verify.sh "$RUNNER_TEMP/npm-cli" refs/heads/main
 
       # In tarballs.txt's order, @alien/cli last: published before its platform packages, it would install
       # without a binary. A version already on npm (a rerun) is skipped; an error other than E404 stops the job.
