@@ -28,8 +28,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Runs before the npm environment's approval and writes what the approver is approving to the run's summary:
+  # the commit this workflow and verify.sh run from, each file's digest and the commit that last changed it,
+  # the version and the sums. A workflow or verify.sh that changed since the last publish shows as a new commit.
+  review:
+    name: what is being approved
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Write the summary
+        env:
+          VERSION: ${{ inputs.version }}
+          SUMS: ${{ inputs.sums }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "publish: version $VERSION is not major.minor.patch"; exit 1; }
+          [[ $SUMS =~ ^[0-9a-f]{64}$ ]] || { echo "publish: sums must be the 64-character SHA-256 of SHA256SUMS"; exit 1; }
+          {
+            echo "## Approving a publish of @alien/cli $VERSION"
+            echo
+            echo "- version: \`$VERSION\`"
+            echo "- SHA256SUMS digest: \`$SUMS\`"
+            echo "- runs from: \`$GITHUB_SHA\` (\`$GITHUB_REF\`)"
+            echo
+            echo "| file it runs | sha256 | last changed in |"
+            echo "|---|---|---|"
+            for f in .github/workflows/npm-publish.yml verify.sh; do
+              echo "| \`$f\` | \`$(sha256sum "$f" | cut -d' ' -f1)\` | \`$(git log -1 --format='%H %s' -- "$f")\` |"
+            done
+            echo
+            echo "Compare these with the last publish's summary: a file that changed since then is a new commit in the last column."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: publish
+    needs: review
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
